@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GuardianShield — ESP32-CAM SD Card Wi-Fi Viewer</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #090e1c;
+      color: #f1f5f9;
+      padding: 20px;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    .panel {
+      background: #121b33;
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    input {
+      flex: 1;
+      min-width: 220px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.15);
+      background: #0a1020;
+      color: #fff;
+      font-size: 0.95rem;
+    }
+    button {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-blue { background: #38bdf8; color: #051320; }
+    .btn-green { background: #22c55e; color: #052110; }
+    .btn-dark { background: #1e2b4d; color: #e2e8f0; border: 1px solid rgba(255,255,255,0.12); }
+    .active-btn { background: #38bdf8; color: #051320; }
+
+    .gallery {
+      display: grid;
+      gap: 14px;
+      margin-top: 16px;
+    }
+    .gallery.small {
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    }
+    .gallery.large {
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    }
+    .card {
+      background: #0a1020;
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .card img {
+      width: 100%;
+      object-fit: cover;
+      display: block;
+      background: #050811;
+      cursor: pointer;
+    }
+    .gallery.small .card img { height: 110px; }
+    .gallery.large .card img { height: 230px; }
+    .card-body {
+      padding: 10px;
+      font-size: 0.85rem;
+    }
+    .card-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .card-actions button {
+      flex: 1;
+      padding: 6px 8px;
+      font-size: 0.8rem;
+    }
+    .muted { color: #94a3b8; font-size: 0.88rem; }
+
+    .modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 15, 0.88);
+      display: none;
+      place-items: center;
+      padding: 20px;
+    }
+    .modal.open { display: grid; }
+    .modal-content {
+      background: #121b33;
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 12px;
+      max-width: 840px;
+      width: 100%;
+      padding: 16px;
+    }
+    .modal-content img {
+      width: 100%;
+      max-height: 72vh;
+      object-fit: contain;
+      background: #050811;
+      border-radius: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="panel">
+      <div class="row" style="justify-content:space-between; margin-bottom:12px;">
+        <div>
+          <h1 style="margin:0 0 4px; font-size:1.35rem;">ESP32-CAM Wi-Fi SD Card Gallery</h1>
+          <div class="muted">View small thumbnails or large full-resolution images stored on your ESP32 SD card.</div>
+        </div>
+        <a href="./index.html" class="btn-dark" style="text-decoration:none; padding:9px 14px; border-radius:8px;">Back to Main Hub</a>
+      </div>
+
+      <div class="row">
+        <input id="espUrl" type="text" placeholder="http://192.168.1.50" />
+        <button id="loadBtn" class="btn-green">Load SD Images</button>
+        <button id="demoBtn" class="btn-dark">Load Demo Images</button>
+      </div>
+
+      <div id="statusText" class="muted" style="margin-top:10px;">Using demo SD card images. Enter your ESP32-CAM IP to load live files.</div>
+    </div>
+
+    <div class="panel">
+      <div class="row" style="justify-content:space-between;">
+        <strong id="countLabel">Images (3)</strong>
+        <div class="row">
+          <button id="smallBtn" class="btn-dark active-btn">Small View</button>
+          <button id="largeBtn" class="btn-dark">Large View</button>
+        </div>
+      </div>
+
+      <div id="gallery" class="gallery small"></div>
+    </div>
+  </div>
+
+  <div id="previewModal" class="modal">
+    <div class="modal-content">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+        <strong id="previewTitle">Preview</strong>
+        <button id="closePreview" class="btn-dark">Close</button>
+      </div>
+      <img id="previewImg" src="" alt="Preview" />
+      <div class="row" style="justify-content:space-between; margin-top:12px;">
+        <span id="previewMeta" class="muted"></span>
+        <a id="downloadBtn" class="btn-blue" style="text-decoration:none; padding:8px 14px; border-radius:8px;" download>Download</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let mode = "small";
+    let baseUrl = "";
+
+    function makeImg(label, large) {
+      const c = document.createElement("canvas");
+      c.width = large ? 800 : 240;
+      c.height = large ? 600 : 180;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#0b172e";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = large ? 4 : 2;
+      ctx.strokeRect(10, 10, c.width - 20, c.height - 20);
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = large ? "bold 28px sans-serif" : "bold 14px sans-serif";
+      ctx.fillText(label, 24, large ? 60 : 38);
+      ctx.fillStyle = "#4ade80";
+      ctx.font = large ? "18px sans-serif" : "11px sans-serif";
+      ctx.fillText(large ? "Large (800x600)" : "Small (240x180)", 24, large ? 96 : 60);
+      return c.toDataURL("image/jpeg", 0.85);
+    }
+
+    let items = [
+      { name: "PHOTO_01.jpg", small: makeImg("PHOTO_01.jpg", false), large: makeImg("PHOTO_01.jpg", true) },
+      { name: "PHOTO_02.jpg", small: makeImg("PHOTO_02.jpg", false), large: makeImg("PHOTO_02.jpg", true) },
+      { name: "ALERT_03.jpg", small: makeImg("ALERT_03.jpg", false), large: makeImg("ALERT_03.jpg", true) }
+    ];
+
+    const gallery = document.getElementById("gallery");
+    const countLabel = document.getElementById("countLabel");
+    const statusText = document.getElementById("statusText");
+
+    function render() {
+      gallery.className = `gallery ${mode}`;
+      countLabel.textContent = `Images (${items.length}) — ${mode.toUpperCase()} view`;
+      gallery.innerHTML = "";
+
+      items.forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <img src="${mode === "large" ? item.large : item.small}" alt="${item.name}" loading="lazy" />
+          <div class="card-body">
+            <div><strong>${item.name}</strong></div>
+            <div class="card-actions">
+              <button class="btn-dark s-btn">Small</button>
+              <button class="btn-blue l-btn">Large</button>
+            </div>
+          </div>
+        `;
+        card.querySelector("img").addEventListener("click", () => openModal(item, "large"));
+        card.querySelector(".s-btn").addEventListener("click", () => openModal(item, "small"));
+        card.querySelector(".l-btn").addEventListener("click", () => openModal(item, "large"));
+        gallery.appendChild(card);
+      });
+    }
+
+    function openModal(item, size) {
+      const isLarge = size === "large";
+      document.getElementById("previewTitle").textContent = `${item.name} (${size.toUpperCase()})`;
+      document.getElementById("previewImg").src = isLarge ? item.large : item.small;
+      document.getElementById("previewMeta").textContent = isLarge ? "Full-resolution SD image" : "Compact thumbnail";
+      const dl = document.getElementById("downloadBtn");
+      dl.href = item.large;
+      dl.download = item.name;
+      document.getElementById("previewModal").classList.add("open");
+    }
+
+    document.getElementById("closePreview").addEventListener("click", () => {
+      document.getElementById("previewModal").classList.remove("open");
+    });
+
+    document.getElementById("smallBtn").addEventListener("click", () => {
+      mode = "small";
+      document.getElementById("smallBtn").classList.add("active-btn");
+      document.getElementById("largeBtn").classList.remove("active-btn");
+      render();
+    });
+
+    document.getElementById("largeBtn").addEventListener("click", () => {
+      mode = "large";
+      document.getElementById("largeBtn").classList.add("active-btn");
+      document.getElementById("smallBtn").classList.remove("active-btn");
+      render();
+    });
+
+    document.getElementById("loadBtn").addEventListener("click", async () => {
+      let raw = document.getElementById("espUrl").value.trim().replace(/\/+$/, "");
+      if (!raw) return alert("Enter your ESP32-CAM IP address.");
+      if (!/^https?:\/\//i.test(raw)) raw = "http://" + raw;
+      baseUrl = raw;
+
+      try {
+        statusText.textContent = `Fetching SD file list from ${baseUrl}...`;
+        const res = await fetch(`${baseUrl}/sd/list`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const files = await res.json();
+        items = files.map((f) => ({
+          name: f.name,
+          small: `${baseUrl}/sd/image?file=${encodeURIComponent(f.name)}&size=small`,
+          large: `${baseUrl}/sd/image?file=${encodeURIComponent(f.name)}&size=large`
+        }));
+        statusText.textContent = `Connected to ${baseUrl}`;
+        render();
+      } catch (err) {
+        statusText.textContent = `Failed to connect to ${baseUrl} (${err.message})`;
+      }
+    });
+
+    document.getElementById("demoBtn").addEventListener("click", () => {
+      items = [
+        { name: "PHOTO_01.jpg", small: makeImg("PHOTO_01.jpg", false), large: makeImg("PHOTO_01.jpg", true) },
+        { name: "PHOTO_02.jpg", small: makeImg("PHOTO_02.jpg", false), large: makeImg("PHOTO_02.jpg", true) },
+        { name: "ALERT_03.jpg", small: makeImg("ALERT_03.jpg", false), large: makeImg("ALERT_03.jpg", true) }
+      ];
+      statusText.textContent = "Showing demo SD card images.";
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
